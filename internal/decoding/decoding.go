@@ -44,6 +44,12 @@ func Decode(data []byte, v interface{}, asArray bool) error {
 }
 
 func (d *decoder) decode(rv reflect.Value, offset int) (int, error) {
+	// Every path below reads d.data[offset]; guard against a value that was
+	// promised (e.g. a map/array element or struct field) but truncated away,
+	// which would otherwise be an out-of-range panic (DoS) rather than an error.
+	if offset >= len(d.data) {
+		return 0, def.ErrTooShortBytes
+	}
 	k := rv.Kind()
 
 	// ext types: honor a registered ext decoder for any destination kind, not
@@ -133,6 +139,11 @@ func (d *decoder) decode(rv reflect.Value, offset int) (int, error) {
 			if err != nil {
 				return 0, err
 			}
+			// SetBytes panics on a non-byte slice, so a bin value targeting
+			// e.g. []string/[]int must be rejected as a decode error.
+			if rv.Type().Elem().Kind() != reflect.Uint8 {
+				return 0, fmt.Errorf("%w: cannot decode bin into %v", def.ErrCanNotDecode, rv.Type())
+			}
 			rv.SetBytes(bs)
 			return offset, nil
 		}
@@ -145,6 +156,11 @@ func (d *decoder) decode(rv reflect.Value, offset int) (int, error) {
 			bs, offset, err := d.asStringByteByLength(offset, l, k)
 			if err != nil {
 				return 0, err
+			}
+			// SetBytes panics on a non-byte slice, so a str value targeting
+			// e.g. []string/[]int must be rejected as a decode error.
+			if rv.Type().Elem().Kind() != reflect.Uint8 {
+				return 0, fmt.Errorf("%w: cannot decode str into %v", def.ErrCanNotDecode, rv.Type())
 			}
 			rv.SetBytes(bs)
 			return offset, nil
