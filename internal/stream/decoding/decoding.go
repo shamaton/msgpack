@@ -132,6 +132,11 @@ func (d *decoder) decodeWithCode(code byte, rv reflect.Value) error {
 			if err != nil {
 				return err
 			}
+			// SetBytes panics on a non-byte slice, so a bin value targeting
+			// e.g. []string/[]int must be rejected as a decode error.
+			if rv.Type().Elem().Kind() != reflect.Uint8 {
+				return fmt.Errorf("%w: cannot decode bin into %v", def.ErrCanNotDecode, rv.Type())
+			}
 			rv.SetBytes(bs)
 			return nil
 		}
@@ -144,6 +149,11 @@ func (d *decoder) decodeWithCode(code byte, rv reflect.Value) error {
 			bs, err := d.asStringByteByLength(l, k)
 			if err != nil {
 				return err
+			}
+			// SetBytes panics on a non-byte slice, so a str value targeting
+			// e.g. []string/[]int must be rejected as a decode error.
+			if rv.Type().Elem().Kind() != reflect.Uint8 {
+				return fmt.Errorf("%w: cannot decode str into %v", def.ErrCanNotDecode, rv.Type())
 			}
 			rv.SetBytes(bs)
 			return nil

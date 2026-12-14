@@ -292,6 +292,93 @@ func (*unhashableExtStreamDecoder) ToValue(byte, []byte, reflect.Kind) (interfac
 	return []int{1}, nil
 }
 
+// Regression tests for GHSA-4c9r-hc5q-wwfq. Decoding untrusted MessagePack
+// must return an error, never panic, for these crafted inputs.
+
+// Bug 1: a str/bin value targeting a non-byte slice reached rv.SetBytes, which
+// panics ("reflect.Value.SetBytes of non-byte slice") unless the slice is
+// []byte. Covers the byte-slice (Unmarshal) and streaming (UnmarshalRead)
+// decoders and the bin, fixstr and str8 codes.
+func TestDecodeStrBinIntoNonByteSlice(t *testing.T) {
+	inputs := map[string][]byte{
+		"bin8":   {0xc4, 0x01, 0x00}, // bin8(len 1)
+		"fixstr": {0xa1, '0'},        // fixstr "0"
+		"str8":   {0xd9, 0x01, '0'},  // str8(len 1) "0"
+	}
+	dests := map[string]func() interface{}{
+		"sliceString": func() interface{} { var v []string; return &v },
+		"sliceInt":    func() interface{} { var v []int; return &v },
+	}
+	for _, df := range decodeFuncs {
+		for in, data := range inputs {
+			for dn, newV := range dests {
+				t.Run(df.name+"/"+in+"/"+dn, func(t *testing.T) {
+					err := mustNotPanic(t, func() error { return df.fn(data, newV()) })
+					if !errors.Is(err, def.ErrCanNotDecode) {
+						t.Fatalf("unexpected error: %v", err)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Bug 1, the shape from the report: struct{ Tags []string } fed a str where the
+// slice is expected. fixmap(1){ "tags": fixstr "0" }.
+func TestDecodeStrIntoStructByteSliceField(t *testing.T) {
+	type Msg struct {
+		Tags []string `msgpack:"tags"`
+	}
+	data := []byte{0x81, 0xa4, 't', 'a', 'g', 's', 0xa1, '0'}
+	for _, df := range decodeFuncs {
+		t.Run(df.name, func(t *testing.T) {
+			var m Msg
+			err := mustNotPanic(t, func() error { return df.fn(data, &m) })
+			if !errors.Is(err, def.ErrCanNotDecode) {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+// The guard rejects only non-byte element kinds: a str/bin into an actual
+// []byte must still decode.
+func TestDecodeStrBinIntoByteSliceStillAllowed(t *testing.T) {
+	inputs := map[string][]byte{
+		"bin8":   {0xc4, 0x01, 'b'}, // bin8(len 1) "b"
+		"fixstr": {0xa1, 'b'},       // fixstr "b"
+	}
+	for _, df := range decodeFuncs {
+		for in, data := range inputs {
+			t.Run(df.name+"/"+in, func(t *testing.T) {
+				var v []byte
+				if err := df.fn(data, &v); err != nil {
+					t.Fatal(err)
+				}
+				if string(v) != "b" {
+					t.Fatalf("unexpected value: %q", v)
+				}
+			})
+		}
+	}
+}
+
+// Bug 2: a value promised by a container header but truncated away made
+// decode() read past the end of the buffer (an out-of-range panic). It must be
+// an error instead. fixmap(1){ "b": <value missing> }.
+func TestDecodeTruncatedValueNoPanic(t *testing.T) {
+	data := []byte{0x81, 0xa1, 'b'}
+	for _, df := range decodeFuncs {
+		t.Run(df.name, func(t *testing.T) {
+			var v map[string]interface{}
+			err := mustNotPanic(t, func() error { return df.fn(data, &v) })
+			if err == nil {
+				t.Fatal("expected error")
+			}
+		})
+	}
+}
+
 func TestDecodeUnhashableExtMapKey(t *testing.T) {
 	enc, dec := &unhashableExtEncoder{}, &unhashableExtDecoder{}
 	if err := msgpack.AddExtCoder(enc, dec); err != nil {
