@@ -3,6 +3,7 @@ package msgpack_test
 import (
 	"bytes"
 	"errors"
+	"io"
 	"reflect"
 	"testing"
 
@@ -364,16 +365,64 @@ func TestDecodeStrBinIntoByteSliceStillAllowed(t *testing.T) {
 }
 
 // Bug 2: a value promised by a container header but truncated away made
-// decode() read past the end of the buffer (an out-of-range panic). It must be
-// an error instead. fixmap(1){ "b": <value missing> }.
+// decode() read d.data[offset] past the end of the buffer (an out-of-range
+// panic). The guard at the top of decode() turns that into ErrTooShortBytes.
+//
+// The missing value must be decoded into a concrete type whose case reads
+// d.data[offset] directly (string, []byte, slice, array, map or pointer). A
+// map[string]interface{} value instead goes through the interface path, which
+// already bounds-checks and errors even on the unpatched code, so it would not
+// exercise the guard or reproduce the panic. fixmap(1){ "b": <value missing> }.
 func TestDecodeTruncatedValueNoPanic(t *testing.T) {
 	data := []byte{0x81, 0xa1, 'b'}
-	for _, df := range decodeFuncs {
-		t.Run(df.name, func(t *testing.T) {
-			var v map[string]interface{}
-			err := mustNotPanic(t, func() error { return df.fn(data, &v) })
-			if err == nil {
-				t.Fatal("expected error")
+	dests := map[string]func() interface{}{
+		"string": func() interface{} {
+			return &struct {
+				B string `msgpack:"b"`
+			}{}
+		},
+		"byteSlice": func() interface{} {
+			return &struct {
+				B []byte `msgpack:"b"`
+			}{}
+		},
+		"slice": func() interface{} {
+			return &struct {
+				B []int `msgpack:"b"`
+			}{}
+		},
+		"array": func() interface{} {
+			return &struct {
+				B [1]int `msgpack:"b"`
+			}{}
+		},
+		"map": func() interface{} {
+			return &struct {
+				B map[string]int `msgpack:"b"`
+			}{}
+		},
+		"pointer": func() interface{} {
+			return &struct {
+				B *int `msgpack:"b"`
+			}{}
+		},
+	}
+	for dn, newV := range dests {
+		// Byte-slice decoder: the guard converts the out-of-range read into
+		// ErrTooShortBytes. Before the fix this panicked.
+		t.Run("Unmarshal/"+dn, func(t *testing.T) {
+			err := mustNotPanic(t, func() error { return msgpack.Unmarshal(data, newV()) })
+			if !errors.Is(err, def.ErrTooShortBytes) {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+		// Streaming decoder: the short read surfaces as io.EOF, never a panic.
+		t.Run("UnmarshalRead/"+dn, func(t *testing.T) {
+			err := mustNotPanic(t, func() error {
+				return msgpack.UnmarshalRead(bytes.NewReader(data), newV())
+			})
+			if !errors.Is(err, io.EOF) {
+				t.Fatalf("unexpected error: %v", err)
 			}
 		})
 	}
