@@ -1,5 +1,10 @@
 # Changelog
 
+## [v3.3.1](https://github.com/shamaton/msgpack/compare/v3.3.0...v3.3.1) - 2026-12-22
+
+- fix: prevent panics when decoding str/bin into non-byte slices and decoding truncated values ([GHSA-4c9r-hc5q-wwfq](https://github.com/shamaton/msgpack/security/advisories/GHSA-4c9r-hc5q-wwfq)) by @Uditdp0406
+- build(deps): bump securego/gosec from 244f1f6f4d1d0d14f89e79a73dab1219eabb5228 to 69fbb8caa186ff4bf9b96fe4c9f580aef2bffa5e by @dependabot[bot] in https://github.com/shamaton/msgpack/pull/169
+
 ## [v3.3.0](https://github.com/shamaton/msgpack/compare/v3.2.8...v3.3.0) - 2026-11-27
 
 - fix: decode unregistered ext types into ext.Raw instead of erroring (#124) by @shamaton in https://github.com/shamaton/msgpack/pull/138
