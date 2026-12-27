@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
 
       - name: Run Gosec Security Scanner
-        uses: securego/gosec@69fbb8caa186ff4bf9b96fe4c9f580aef2bffa5e # master, gosec 2.26.1
+        uses: securego/gosec@c86fdfeb2a5213665d482b0debe0b44d586a8903 # master, gosec 2.26.1
         with:
           args: "-no-fail -fmt sarif -out results.sarif ./..."
 
